@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Drone Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;500;700&display=swap');
+
+  :root {
+    --bg: #030a0e;
+    --panel: #060f14;
+    --border: #0d2a35;
+    --accent: #00ffe7;
+    --accent2: #ff4d00;
+    --accent3: #ffe600;
+    --roll: #00ffe7;
+    --pitch: #00b4ff;
+    --yaw: #bf7fff;
+    --ax: #ff4d00;
+    --ay: #ffaa00;
+    --az: #ffe600;
+    --text: #c8f0f8;
+    --dim: #2a5a6a;
+    --glow: 0 0 12px rgba(0,255,231,0.35);
+    --glow2: 0 0 12px rgba(255,77,0,0.35);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    pointer-events: none;
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 3px,
+      rgba(0,0,0,0.08) 3px,
+      rgba(0,0,0,0.08) 4px
+    );
+    z-index: 9999;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 32px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(90deg, #030a0e 60%, #060f14);
+    position: sticky; top: 0; z-index: 100;
+  }
+
+  .logo {
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 900;
+    font-size: 1.3rem;
+    letter-spacing: 4px;
+    color: var(--accent);
+    text-shadow: var(--glow);
+  }
+  .logo span { color: var(--accent2); }
+
+  .hud-top {
+    display: flex; gap: 24px; align-items: center;
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 0.85rem;
+    letter-spacing: 2px;
+    color: var(--dim);
+  }
+  .hud-top .live {
+    display: flex; align-items: center; gap: 6px;
+    color: var(--accent);
+  }
+  .live-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: var(--glow);
+    animation: blink 1.2s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 260px 1fr 260px;
+    grid-template-rows: auto auto;
+    gap: 14px;
+    padding: 20px 24px;
+    max-width: 1600px;
+    margin: 0 auto;
+  }
+
+  /* ── PANEL BASE ── */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 18px;
+    position: relative;
+    overflow: hidden;
+  }
+  .panel::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0.5;
+  }
+
+  .panel-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.62rem;
+    letter-spacing: 3px;
+    color: var(--dim);
+    margin-bottom: 16px;
+    text-transform: uppercase;
+  }
+
+  /* ── ATTITUDE INDICATOR ── */
+  #attitude-panel { grid-column: 1; grid-row: 1 / 3; }
+
+  .adi-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+  }
+
+  .adi {
+    position: relative;
+    width: 180px; height: 180px;
+    border-radius: 50%;
+    border: 2px solid var(--dim);
+    overflow: hidden;
+    background: #000;
+    box-shadow: 0 0 20px rgba(0,255,231,0.15);
+  }
+  .adi-horizon {
+    position: absolute;
+    width: 200%; height: 200%;
+    top: 50%; left: 50%;
+    transform-origin: center center;
+    transform: translate(-50%, -50%) rotate(0deg);
+    transition: transform 0.12s linear;
+  }
+  .sky { position: absolute; top: 0; left: 0; right: 0; height: 50%; background: #0a3a5c; }
+  .ground { position: absolute; bottom: 0; left: 0; right: 0; height: 50%; background: #3a2000; }
+  .horizon-line {
+    position: absolute;
+    top: 50%; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent);
+    transform: translateY(-50%);
+    box-shadow: var(--glow);
+  }
+
+  .adi-pitch-wrap {
+    position: absolute;
+    width: 100%; height: 100%;
+  }
+
+  /* Fixed reticle */
+  .adi-reticle {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%,-50%);
+    width: 80px; height: 14px;
+    z-index: 10;
+    pointer-events: none;
+  }
+  .adi-reticle::before, .adi-reticle::after {
+    content: '';
+    position: absolute;
+    top: 50%; height: 3px;
+    background: var(--accent3);
+    box-shadow: 0 0 6px var(--accent3);
+    border-radius: 2px;
+    transform: translateY(-50%);
+  }
+  .adi-reticle::before { left: 0; width: 34px; }
+  .adi-reticle::after { right: 0; width: 34px; }
+
+  .adi-center-dot {
+    position: absolute;
+    top:50%; left:50%;
+    width:6px; height:6px;
+    background: var(--accent3);
+    border-radius:50%;
+    transform: translate(-50%,-50%);
+    z-index:11;
+    box-shadow: 0 0 6px var(--accent3);
+  }
+
+  /* ── GAUGE ── */
+  .gauge-row {
+    display: flex; flex-direction: column; gap: 12px;
+    width: 100%;
+  }
+  .gauge-item { display: flex; flex-direction: column; gap: 4px; }
+  .gauge-label {
+    display: flex; justify-content: space-between;
+    font-size: 0.7rem; letter-spacing: 1px;
+  }
+  .gauge-bar {
+    height: 6px;
+    background: #0d1f28;
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+  }
+  .gauge-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.15s ease, background 0.3s;
+    min-width: 2px;
+  }
+
+  /* ── CHARTS ── */
+  #gyro-panel { grid-column: 2; grid-row: 1; }
+  #accel-panel { grid-column: 2; grid-row: 2; }
+
+  .chart-wrap {
+    position: relative;
+    height: 180px;
+    width: 100%;
+  }
+
+  /* ── STATUS PANEL ── */
+  #status-panel { grid-column: 3; grid-row: 1; }
+  #control-panel { grid-column: 3; grid-row: 2; }
+
+  .stat-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .stat-box {
+    background: #040d12;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .stat-lbl {
+    font-size: 0.58rem; color: var(--dim); letter-spacing: 2px;
+  }
+  .stat-val {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.05rem;
+    color: var(--accent);
+    text-shadow: var(--glow);
+    transition: color 0.3s;
+  }
+  .stat-val.warn { color: var(--accent2); text-shadow: var(--glow2); }
+  .stat-unit { font-size: 0.58rem; color: var(--dim); }
+
+  /* ── COMPASS ── */
+  .compass-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    margin-top: 20px;
+  }
+  .compass {
+    position: relative;
+    width: 100px; height: 100px;
+    border-radius: 50%;
+    border: 2px solid var(--dim);
+    background: #040d12;
+  }
+  .compass-ring {
+    position: absolute; inset: 6px;
+    border-radius: 50%;
+    border: 1px dashed #0d2a35;
+  }
+  .compass-needle {
+    position: absolute;
+    top:50%; left:50%;
+    width: 3px; height: 44px;
+    transform-origin: bottom center;
+    transform: translate(-50%, -100%) rotate(0deg);
+    transition: transform 0.2s ease;
+  }
+  .needle-n {
+    position: absolute; top:0; left:0; right:0;
+    height:60%;
+    background: linear-gradient(to bottom, var(--accent2), #aa2200);
+    border-radius:2px 2px 0 0;
+  }
+  .needle-s {
+    position: absolute; bottom:0; left:0; right:0;
+    height:40%;
+    background: var(--dim);
+    border-radius: 0 0 2px 2px;
+  }
+  .compass-labels {
+    display: flex; justify-content: space-around;
+    font-size: 0.65rem; letter-spacing: 1px; color: var(--dim);
+    width: 110px;
+  }
+
+  /* ── COMMAND TERMINAL ── */
+  .terminal {
+    background: #020608;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 10px 12px;
+    height: 110px;
+    overflow-y: auto;
+    font-size: 0.72rem;
+    line-height: 1.6;
+    color: #5aeccc;
+    margin-bottom: 10px;
+  }
+  .terminal .log-line { opacity: 0.9; }
+  .terminal .log-line.warn { color: var(--accent3); }
+  .terminal .log-line.err { color: var(--accent2); }
+  .terminal .log-line.ok { color: var(--accent); }
+
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.6rem;
+    letter-spacing: 2px;
+    padding: 8px 14px;
+    border: 1px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    border-radius: 2px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.18s;
+    flex: 1;
+  }
+  .btn:hover {
+    background: rgba(0,255,231,0.12);
+    box-shadow: var(--glow);
+  }
+  .btn.armed {
+    border-color: var(--accent2);
+    color: var(--accent2);
+  }
+  .btn.armed:hover { background: rgba(255,77,0,0.12); box-shadow: var(--glow2); }
+
+  /* ── BOTTOM STATUS BAR ── */
+  .statusbar {
+    border-top: 1px solid var(--border);
+    padding: 6px 32px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.65rem;
+    color: var(--dim);
+    letter-spacing: 1px;
+  }
+  .statusbar span { display: flex; gap: 6px; align-items: center; }
+  .s-ok { color: var(--accent); }
+  .s-warn { color: var(--accent3); }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* chart legend dots */
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  .leg-item { display: flex; align-items: center; gap: 5px; font-size: 0.62rem; letter-spacing: 1px; color: var(--dim); }
+  .leg-dot { width: 8px; height: 8px; border-radius: 50%; }
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo">DRONE<span>OS</span></div>
+  <div class="hud-top">
+    <span id="clock">00:00:00</span>
+    <span class="live">
+      <span class="live-dot" id="live-dot"></span>
+      <span id="ws-status">CONNECTING</span>
+    </span>
+  </div>
+</header>
+
+<!-- ── MAIN GRID ── -->
+<div class="grid">
+
+  <!-- LEFT: Attitude + Compass -->
+  <div class="panel" id="attitude-panel">
+    <div class="panel-title">Attitude</div>
+    <div class="adi-wrap">
+      <div class="adi">
+        <div class="adi-pitch-wrap" id="adi-pitch-wrap">
+          <div class="adi-horizon" id="adi-horizon">
+            <div class="sky"></div>
+            <div class="ground"></div>
+            <div class="horizon-line"></div>
+          </div>
+        </div>
+        <div class="adi-reticle"></div>
+        <div class="adi-center-dot"></div>
+      </div>
+
+      <div class="gauge-row">
+        <div class="gauge-item">
+          <div class="gauge-label">
+            <span style="color:var(--roll)">ROLL</span>
+            <span id="g-roll">0.00°</span>
+          </div>
+          <div class="gauge-bar">
+            <div class="gauge-fill" id="gf-roll" style="width:50%;background:var(--roll)"></div>
+          </div>
+        </div>
+        <div class="gauge-item">
+          <div class="gauge-label">
+            <span style="color:var(--pitch)">PITCH</span>
+            <span id="g-pitch">0.00°</span>
+          </div>
+          <div class="gauge-bar">
+            <div class="gauge-fill" id="gf-pitch" style="width:50%;background:var(--pitch)"></div>
+          </div>
+        </div>
+        <div class="gauge-item">
+          <div class="gauge-label">
+            <span style="color:var(--yaw)">YAW</span>
+            <span id="g-yaw">0.00°</span>
+          </div>
+          <div class="gauge-bar">
+            <div class="gauge-fill" id="gf-yaw" style="width:50%;background:var(--yaw)"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="compass-wrap">
+        <div class="compass">
+          <div class="compass-ring"></div>
+          <div class="compass-needle" id="compass-needle">
+            <div class="needle-n"></div>
+            <div class="needle-s"></div>
+          </div>
+        </div>
+        <div class="compass-labels">
+          <span>W</span><span>N</span><span>E</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CENTER TOP: Gyro Chart -->
+  <div class="panel" id="gyro-panel">
+    <div class="panel-title">Gyroscope — Roll / Pitch / Yaw</div>
+    <div class="legend">
+      <div class="leg-item"><div class="leg-dot" style="background:var(--roll)"></div>ROLL</div>
+      <div class="leg-item"><div class="leg-dot" style="background:var(--pitch)"></div>PITCH</div>
+      <div class="leg-item"><div class="leg-dot" style="background:var(--yaw)"></div>YAW</div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="gyroChart"></canvas>
+    </div>
+  </div>
+
+  <!-- CENTER BOTTOM: Accel Chart -->
+  <div class="panel" id="accel-panel">
+    <div class="panel-title">Accelerometer — X / Y / Z</div>
+    <div class="legend">
+      <div class="leg-item"><div class="leg-dot" style="background:var(--ax)"></div>AX</div>
+      <div class="leg-item"><div class="leg-dot" style="background:var(--ay)"></div>AY</div>
+      <div class="leg-item"><div class="leg-dot" style="background:var(--az)"></div>AZ</div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="accelChart"></canvas>
+    </div>
+  </div>
+
+  <!-- RIGHT TOP: Status -->
+  <div class="panel" id="status-panel">
+    <div class="panel-title">Telemetry</div>
+    <div class="stat-grid">
+      <div class="stat-box">
+        <div class="stat-lbl">ROLL</div>
+        <div class="stat-val" id="roll">0.00</div>
+        <div class="stat-unit">DEG</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">PITCH</div>
+        <div class="stat-val" id="pitch">0.00</div>
+        <div class="stat-unit">DEG</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">YAW</div>
+        <div class="stat-val" id="yaw">0.00</div>
+        <div class="stat-unit">DEG</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">ACCEL X</div>
+        <div class="stat-val" id="ax">0.00</div>
+        <div class="stat-unit">m/s²</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">ACCEL Y</div>
+        <div class="stat-val" id="ay">0.00</div>
+        <div class="stat-unit">m/s²</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-lbl">ACCEL Z</div>
+        <div class="stat-val" id="az">0.00</div>
+        <div class="stat-unit">m/s²</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT BOTTOM: Control Terminal -->
+  <div class="panel" id="control-panel">
+    <div class="panel-title">Command Terminal</div>
+    <div class="terminal" id="terminal">
+      <div class="log-line">› System initializing...</div>
+      <div class="log-line">› Awaiting WebSocket connection on ws://localhost:8765</div>
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="btn-arm" onclick="sendCmd('ARM')">ARM</button>
+      <button class="btn" id="btn-disarm" onclick="sendCmd('DISARM')">DISARM</button>
+      <button class="btn" onclick="sendCmd('CALIBRATE')">CAL</button>
+    </div>
+  </div>
+
+</div><!-- end .grid -->
+
+<!-- ── STATUS BAR ── -->
+<div class="statusbar">
+  <span><span class="s-ok">●</span> IMU OK</span>
+  <span><span id="sb-ws" class="s-warn">●</span> WS: <span id="sb-ws-txt">OFFLINE</span></span>
+  <span>PKT: <span id="sb-pkt">0</span></span>
+  <span>LAT: <span id="sb-lat">—</span> ms</span>
+</div>
+
+<script>
+// ── CONFIG ──────────────────────────────────────────────────
+const WS_URL    = 'ws://localhost:8765';
+const MAX_PTS   = 100;
+
+// ── STATE ────────────────────────────────────────────────────
+let ws, armed = false, pktCount = 0, tIdx = 0;
+let lastTs = 0;
+
+const buf = {
+  t: [], roll:[], pitch:[], yaw:[],
+  ax:[], ay:[], az:[]
+};
+
+// ── CLOCK ────────────────────────────────────────────────────
+setInterval(() => {
+  const n = new Date();
+  document.getElementById('clock').textContent =
+    [n.getHours(), n.getMinutes(), n.getSeconds()]
+      .map(x => String(x).padStart(2,'0')).join(':');
+}, 1000);
+
+// ── CHARTS ───────────────────────────────────────────────────
+const chartDefaults = {
+  animation: false,
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false } },
+  scales: {
+    x: {
+      display: false,
+      ticks: { color: '#2a5a6a' },
+      grid:  { color: '#0d2a35' }
+    },
+    y: {
+      ticks: { color: '#2a5a6a', font: { size: 10 } },
+      grid:  { color: '#0d2a35' }
+    }
+  },
+  elements: {
+    point: { radius: 0 },
+    line:  { borderWidth: 1.5, tension: 0.35 }
+  }
+};
+
+const gyroChart = new Chart(document.getElementById('gyroChart'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label:'Roll',  data:[], borderColor:'#00ffe7', backgroundColor:'rgba(0,255,231,0.04)' },
+      { label:'Pitch', data:[], borderColor:'#00b4ff', backgroundColor:'rgba(0,180,255,0.04)' },
+      { label:'Yaw',   data:[], borderColor:'#bf7fff', backgroundColor:'rgba(191,127,255,0.04)' }
+    ]
+  },
+  options: chartDefaults
+});
+
+const accelChart = new Chart(document.getElementById('accelChart'), {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      { label:'AX', data:[], borderColor:'#ff4d00', backgroundColor:'rgba(255,77,0,0.04)' },
+      { label:'AY', data:[], borderColor:'#ffaa00', backgroundColor:'rgba(255,170,0,0.04)' },
+      { label:'AZ', data:[], borderColor:'#ffe600', backgroundColor:'rgba(255,230,0,0.04)' }
+    ]
+  },
+  options: chartDefaults
+});
+
+// ── WEBSOCKET ────────────────────────────────────────────────
+function log(msg, cls='') {
+  const t = document.getElementById('terminal');
+  const line = document.createElement('div');
+  line.className = 'log-line' + (cls ? ' ' + cls : '');
+  line.textContent = '› ' + msg;
+  t.appendChild(line);
+  t.scrollTop = t.scrollHeight;
+  // Keep terminal from growing unbounded
+  while (t.children.length > 80) t.removeChild(t.firstChild);
+}
+
+function setWsStatus(connected) {
+  const dot  = document.getElementById('live-dot');
+  const txt  = document.getElementById('ws-status');
+  const sbWs = document.getElementById('sb-ws');
+  const sbTx = document.getElementById('sb-ws-txt');
+
+  if (connected) {
+    dot.style.background = 'var(--accent)';
+    txt.textContent = 'LIVE';
+    sbWs.className = 's-ok';
+    sbTx.textContent = 'ONLINE';
+  } else {
+    dot.style.background = 'var(--accent2)';
+    txt.textContent = 'OFFLINE';
+    sbWs.className = 's-warn';
+    sbTx.textContent = 'OFFLINE';
+  }
+}
+
+function connectWS() {
+  log('Connecting to ' + WS_URL + '…', 'warn');
+  setWsStatus(false);
+
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    log('WebSocket connected', 'ok');
+    setWsStatus(true);
+  };
+
+  ws.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      const now = performance.now();
+      const lat = lastTs ? Math.round(now - lastTs) : 0;
+      lastTs = now;
+      document.getElementById('sb-lat').textContent = lat;
+      update(d);
+    } catch (err) {
+      log('Parse error: ' + err.message, 'err');
+    }
+  };
+
+  ws.onclose = () => {
+    log('Disconnected — retrying in 2 s…', 'err');
+    setWsStatus(false);
+    setTimeout(connectWS, 2000);
+  };
+
+  ws.onerror = () => {
+    log('WebSocket error', 'err');
+  };
+}
+
+connectWS();
+
+// ── COMMAND ──────────────────────────────────────────────────
+function sendCmd(cmd) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(cmd);
+    log('Sent: ' + cmd, 'ok');
+
+    if (cmd === 'ARM') {
+      armed = true;
+      document.getElementById('btn-arm').classList.add('armed');
+      document.getElementById('btn-disarm').classList.remove('armed');
+    } else if (cmd === 'DISARM') {
+      armed = false;
+      document.getElementById('btn-arm').classList.remove('armed');
+      document.getElementById('btn-disarm').classList.add('armed');
+    }
+  } else {
+    log('Not connected — cannot send ' + cmd, 'err');
+  }
+}
+
+// ── UPDATE UI ────────────────────────────────────────────────
+function update(d) {
+  const roll  = d.raw_roll  ?? 0;
+  const pitch = d.raw_pitch ?? 0;
+  const yaw   = d.raw_yaw   ?? 0;
+  const ax    = d.raw_ax    ?? 0;
+  const ay    = d.raw_ay    ?? 0;
+  const az    = d.raw_az    ?? 0;
+
+  // ── Telemetry boxes ──
+  setText('roll',  roll.toFixed(2));
+  setText('pitch', pitch.toFixed(2));
+  setText('yaw',   yaw.toFixed(2));
+  setText('ax',    ax.toFixed(2));
+  setText('ay',    ay.toFixed(2));
+  setText('az',    az.toFixed(2));
+
+  // ── Gauges ──
+  setText('g-roll',  roll.toFixed(2)  + '°');
+  setText('g-pitch', pitch.toFixed(2) + '°');
+  setText('g-yaw',   yaw.toFixed(2)   + '°');
+
+  setGauge('gf-roll',  roll,  -180, 180);
+  setGauge('gf-pitch', pitch, -90,  90);
+  setGauge('gf-yaw',   yaw,    0,   360);
+
+  // ── ADI (attitude indicator) ──
+  // Roll rotates the horizon; pitch translates it vertically
+  const pitchPx = pitch * 1.5; // ~1.5px per degree
+  document.getElementById('adi-horizon').style.transform =
+    `translate(-50%, calc(-50% + ${pitchPx}px)) rotate(${-roll}deg)`;
+
+  // ── Compass ──
+  document.getElementById('compass-needle').style.transform =
+    `translate(-50%, -100%) rotate(${yaw}deg)`;
+
+  // ── Charts ──
+  buf.t.push(tIdx++);
+  buf.roll.push(roll);   buf.pitch.push(pitch); buf.yaw.push(yaw);
+  buf.ax.push(ax);       buf.ay.push(ay);       buf.az.push(az);
+
+  if (buf.t.length > MAX_PTS) {
+    Object.keys(buf).forEach(k => buf[k].shift());
+  }
+
+  gyroChart.data.labels          = buf.t;
+  gyroChart.data.datasets[0].data = buf.roll;
+  gyroChart.data.datasets[1].data = buf.pitch;
+  gyroChart.data.datasets[2].data = buf.yaw;
+  gyroChart.update('none');
+
+  accelChart.data.labels          = buf.t;
+  accelChart.data.datasets[0].data = buf.ax;
+  accelChart.data.datasets[1].data = buf.ay;
+  accelChart.data.datasets[2].data = buf.az;
+  accelChart.update('none');
+
+  // ── Packet counter ──
+  document.getElementById('sb-pkt').textContent = ++pktCount;
+}
+
+// ── HELPERS ──────────────────────────────────────────────────
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+function setGauge(id, val, min, max) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const pct = Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
+  el.style.width = pct + '%';
+}
+</script>
+</body>
+</html>
